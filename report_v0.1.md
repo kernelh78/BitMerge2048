@@ -1,6 +1,6 @@
 # BitMerge: 2048 Spark — 개발 리포트 v0.1
 
-> 최초 작성: 2026-03-15 / 최종 업데이트: 2026-03-17
+> 최초 작성: 2026-03-15 / 최종 업데이트: 2026-12-13
 > 버전: 1.0.0+1
 > 플랫폼: Android (primary), iOS/iPadOS (지원 예정)
 > Bundle ID: `com.spark.bitmerge2048`
@@ -36,6 +36,9 @@ Flutter로 개발하여 Android·iOS·iPadOS 단일 코드베이스에서 동작
 - [x] 계속하기 (2048 이후 계속 플레이)
 - [x] 현재 점수 / 최고 점수 추적
 - [x] 최고 점수 영구 저장 (앱 재시작 후에도 유지)
+- [x] 콤보 점수 배율 (최대 ×5)
+- [x] 되돌리기 (한 판에 3회)
+- [x] 진행 중인 판 자동 저장 및 이어하기
 
 ### 2.2 UI / UX
 
@@ -69,7 +72,7 @@ Flutter로 개발하여 Android·iOS·iPadOS 단일 코드베이스에서 동작
 
 | 항목 | 내용 |
 |------|------|
-| 프레임워크 | Flutter 3.41.4 / Dart 3.11.1 |
+| 프레임워크 | Flutter 3.50.1 / Dart 3.14.0 |
 | 렌더링 | Impeller (Vulkan) |
 | 사운드 | audioplayers 6.6.0 |
 | 저장 | shared_preferences 2.3.0 |
@@ -84,13 +87,16 @@ lib/
 ├── game/
 │   ├── game_state.dart      # 게임 로직 (이동, 합치기, 승패 판정)
 │   ├── audio_service.dart   # 사운드 합성 및 재생
-│   └── score_storage.dart   # 최고 점수 영구 저장 (SharedPreferences)
+│   ├── game_session.dart    # 한 판의 진행 상황 + 되돌리기 기록
+│   └── game_storage.dart    # 최고 점수·진행 중인 판 저장 (SharedPreferences)
 ├── theme/
 │   └── spark_theme.dart     # 다크 테마 + 네온 색상 시스템
 └── ui/
     ├── game_screen.dart      # 메인 화면 + 스와이프 감지
     ├── game_board.dart       # 4×4 보드 렌더링
     ├── spark_tile.dart       # 회로기판 타일 + 애니메이션
+    ├── combo_bar.dart        # 콤보 표시 + 되돌리기 버튼
+    ├── merge_burst.dart      # 합치기 불꽃 효과
     ├── score_board.dart      # 점수판 + 플로팅 델타
     └── overlay_screen.dart   # Spark Ignited! / 게임오버 오버레이
 ```
@@ -104,6 +110,7 @@ lib/
 | 점수 영구 저장 없음 | ✅ 해결 | SharedPreferences로 기기에 저장, 앱 재시작 후에도 유지 |
 | iOS 빌드 미테스트 | 미완 | 코드는 준비됨, 실기기 테스트 필요 |
 | 타일 이동 슬라이드 애니메이션 | ✅ 해결 | 타일 ID 보존으로 AnimatedPositioned 정상 작동 |
+| Cherry Bloom·Pastel Dream 반응 느림 | ✅ 종료 | 2026-12-13 새 버전을 실기기(SM S938N)에서 사용해 본 결과 느리지 않음. 별도 수정 없음 |
 | 사운드 재생 딜레이 | ✅ 개선 | stop() 대기 제거, 직접 play() 호출로 응답 속도 향상 |
 
 ---
@@ -146,6 +153,7 @@ lib/
 
 - 점수 기준이 달라져 최고기록은 새 항목(`best_score_combo`)에 0부터 저장
 - 배율 기준은 자동 플레이 1,200판으로 조정 (평균 점수 약 1.7~1.9배)
+- 실기기(SM S938N, Android 17) 설치·실행 및 강제 종료 후 이어하기 확인
 
 ### 2026-12-13 — 계속하기 · 테마 소리 · 자동 테스트 수정
 
