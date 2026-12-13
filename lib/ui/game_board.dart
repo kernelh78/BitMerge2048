@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import '../game/game_state.dart';
 import '../theme/theme_notifier.dart';
+import 'merge_burst.dart';
 import 'spark_tile.dart';
 
 class GameBoard extends StatelessWidget {
@@ -12,7 +13,7 @@ class GameBoard extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final theme = ThemeScope.of(context);
-    final cellSize = (size - 16) / 4;
+    final cellSize = (size - 14) / 4; // 14 = (안쪽 여백 6 + 테두리 1) × 2
 
     return Container(
       width: size,
@@ -34,9 +35,17 @@ class GameBoard extends StatelessWidget {
         ],
       ),
       child: Stack(
+        clipBehavior: Clip.none, // 합치기 효과가 보드 가장자리에서 잘리지 않게
         children: [
           _buildEmptyCells(theme),
           ..._buildTiles(cellSize, theme),
+          Positioned.fill(
+            child: MergeBurst(
+              state: state,
+              cellSize: cellSize,
+              colors: theme.particleColors,
+            ),
+          ),
         ],
       ),
     );
@@ -65,8 +74,8 @@ class GameBoard extends StatelessWidget {
 
   List<Widget> _buildTiles(double cellSize, theme) {
     return state.tiles.map((tile) {
-      final top = tile.row * cellSize + 6;
-      final left = tile.col * cellSize + 6;
+      final top = tile.row * cellSize;
+      final left = tile.col * cellSize;
 
       return AnimatedPositioned(
         key: ValueKey(tile.id),

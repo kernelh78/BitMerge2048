@@ -17,6 +17,8 @@ class AudioService {
   final Map<SoundEvent, AudioPlayer> _players = {};
   // cache[profile][event] = WAV bytes
   final Map<SoundProfile, Map<SoundEvent, Uint8List>> _cache = {};
+  // 콤보 배율(×1~×5)별 합치기 소리 — 배율이 오를수록 음이 높아짐
+  final Map<SoundProfile, List<Uint8List>> _mergeLevels = {};
 
   bool _ready = false;
   bool _muted = false;
@@ -25,6 +27,7 @@ class AudioService {
   bool get muted => _muted;
   void toggleMute() => _muted = !_muted;
 
+  SoundProfile get profile => _profile;
   void setProfile(SoundProfile profile) => _profile = profile;
 
   Future<void> init() async {
@@ -43,14 +46,26 @@ class AudioService {
       for (int i = 0; i < SoundEvent.values.length; i++) {
         _cache[profile]![SoundEvent.values[i]] = wavs[i];
       }
+      _mergeLevels[profile] = wavs.sublist(SoundEvent.values.length);
     }
 
     _ready = true;
   }
 
-  void play(SoundEvent event) {
+  void play(SoundEvent event) => _playBytes(event, _cache[_profile]?[event]);
+
+  /// [multiplier]: 콤보 배율 (1부터)
+  void playMerge(int multiplier) {
+    final levels = _mergeLevels[_profile];
+    if (levels == null) return;
+    _playBytes(
+      SoundEvent.merge,
+      levels[(multiplier - 1).clamp(0, levels.length - 1)],
+    );
+  }
+
+  void _playBytes(SoundEvent event, Uint8List? bytes) {
     if (!_ready || _muted) return;
-    final bytes = _cache[_profile]?[event];
     final player = _players[event];
     if (bytes == null || player == null) return;
     player.play(BytesSource(bytes)).ignore();
@@ -64,7 +79,7 @@ class AudioService {
 
   // ─── Isolate entry ────────────────────────────────────────────────────────
 
-  /// Returns List of 3 profiles × 5 events
+  /// Returns List of 3 profiles × (5 events + 5 merge levels)
   static List<List<Uint8List>> _generateAllWavs() {
     return [
       // Neon Circuit
@@ -74,6 +89,7 @@ class AudioService {
         _wav(_neonSpawn()),
         _wav(_neonWin()),
         _wav(_neonOver()),
+        ..._mergeWavs(_neonMerge()),
       ],
       // Cherry Bloom
       [
@@ -82,6 +98,7 @@ class AudioService {
         _wav(_cherrySpawn()),
         _wav(_cherryWin()),
         _wav(_cherryOver()),
+        ..._mergeWavs(_cherryMerge()),
       ],
       // Pastel Dream
       [
@@ -90,8 +107,24 @@ class AudioService {
         _wav(_pastelSpawn()),
         _wav(_pastelWin()),
         _wav(_pastelOver()),
+        ..._mergeWavs(_pastelMerge()),
       ],
     ];
+  }
+
+  /// 같은 합치기 소리를 5음계(도레미솔라)로 높여 가며 생성
+  static List<Uint8List> _mergeWavs(List<double> samples) => [
+        for (final semitones in const [0, 2, 4, 7, 9])
+          _wav(_pitchUp(samples, pow(2, semitones / 12).toDouble())),
+      ];
+
+  static List<double> _pitchUp(List<double> src, double rate) {
+    return List.generate((src.length / rate).floor(), (i) {
+      final pos = i * rate;
+      final k = pos.floor();
+      final next = k + 1 < src.length ? src[k + 1] : 0.0;
+      return src[k] + (next - src[k]) * (pos - k);
+    });
   }
 
   // ─── Neon Circuit sounds (original electronic feel) ───────────────────────

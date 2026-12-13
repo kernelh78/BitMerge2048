@@ -126,11 +126,17 @@ class _SparkIgnitedOverlayState extends State<SparkIgnitedOverlay>
 
 class GameOverOverlay extends StatelessWidget {
   final int score;
+  final int undosLeft;
+
+  /// null이면 되돌리기 버튼을 숨긴다
+  final VoidCallback? onUndo;
   final VoidCallback onRestart;
 
   const GameOverOverlay({
     super.key,
     required this.score,
+    required this.undosLeft,
+    required this.onUndo,
     required this.onRestart,
   });
 
@@ -175,6 +181,14 @@ class GameOverOverlay extends StatelessWidget {
               ),
             ),
             const SizedBox(height: 32),
+            if (onUndo != null) ...[
+              _OverlayButton(
+                label: 'UNDO ($undosLeft LEFT)',
+                color: theme.accentWarm,
+                onTap: onUndo!,
+              ),
+              const SizedBox(height: 14),
+            ],
             _OverlayButton(
               label: theme.restartLabel,
               color: theme.accent,

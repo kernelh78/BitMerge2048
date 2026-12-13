@@ -4,22 +4,26 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import '../game/game_state.dart';
 import '../game/audio_service.dart';
-import '../game/score_storage.dart';
+import '../game/game_session.dart';
+import '../game/game_storage.dart';
 import '../theme/app_theme.dart';
 import '../theme/theme_notifier.dart';
+import 'combo_bar.dart';
 import 'game_board.dart';
 import 'score_board.dart';
 import 'overlay_screen.dart';
 
 class GameScreen extends StatefulWidget {
-  const GameScreen({super.key});
+  final GameSession session;
+  const GameScreen({super.key, required this.session});
 
   @override
   State<GameScreen> createState() => _GameScreenState();
 }
 
 class _GameScreenState extends State<GameScreen> {
-  GameState _state = GameState.initial(0);
+  GameSession get _session => widget.session;
+  GameState get _state => _session.state;
   final _audio = AudioService();
   bool _muted = false;
 
@@ -31,14 +35,13 @@ class _GameScreenState extends State<GameScreen> {
   void initState() {
     super.initState();
     _audio.init();
-    _loadBestScore();
   }
 
-  Future<void> _loadBestScore() async {
-    final best = await ScoreStorage.loadBest();
-    if (mounted) {
-      setState(() => _state = GameState.initial(best));
-    }
+  // 시작할 때와 테마가 바뀔 때 모두 호출됨 — 소리를 현재 테마에 맞춘다
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    _audio.setProfile(ThemeScope.of(context).soundProfile);
   }
 
   @override
@@ -48,23 +51,17 @@ class _GameScreenState extends State<GameScreen> {
   }
 
   void _onSwipe(SwipeDirection dir) {
-    final prev = _state;
-    final next = prev.swipe(dir);
-    if (identical(prev, next)) return;
-
-    setState(() => _state = next);
+    if (!_session.swipe(dir)) return;
+    final next = _state;
+    _refreshAndSave();
     _triggerHaptic(next);
-
-    if (next.bestScore > prev.bestScore) {
-      ScoreStorage.saveBest(next.bestScore);
-    }
 
     if (next.status == GameStatus.won) {
       _audio.play(SoundEvent.win);
     } else if (next.status == GameStatus.over) {
       _audio.play(SoundEvent.over);
     } else if (next.mergedTiles.isNotEmpty) {
-      _audio.play(SoundEvent.merge);
+      _audio.playMerge(next.multiplier);
     } else {
       _audio.play(SoundEvent.slide);
       Future.delayed(const Duration(milliseconds: 55), () {
@@ -97,8 +94,32 @@ class _GameScreenState extends State<GameScreen> {
     }
   }
 
-  void _restart() => setState(() => _state = _state.restart(_state.bestScore));
-  void _continueGame() => setState(() => _state = _state.continueGame());
+  /// 화면 갱신 + 저장. 판이 바뀔 때마다 호출해 앱이 꺼져도 이어서 할 수 있게 한다.
+  void _refreshAndSave() {
+    setState(() {});
+    GameStorage.save(_session);
+  }
+
+  void _restart() {
+    _session.restart();
+    _refreshAndSave();
+  }
+
+  void _undo() {
+    if (!_session.undo()) return;
+    _refreshAndSave();
+    HapticFeedback.selectionClick();
+    _audio.play(SoundEvent.slide);
+  }
+
+  void _continueGame() {
+    _session.continueGame();
+    _refreshAndSave();
+    if (_state.status == GameStatus.over) {
+      _audio.play(SoundEvent.over);
+      _triggerHaptic(_state);
+    }
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -142,7 +163,12 @@ class _GameScreenState extends State<GameScreen> {
                   onRestart: _restart,
                 ),
               if (_state.status == GameStatus.over)
-                GameOverOverlay(score: _state.score, onRestart: _restart),
+                GameOverOverlay(
+                  score: _state.score,
+                  undosLeft: _session.undosLeft,
+                  onUndo: _session.canUndo ? _undo : null,
+                  onRestart: _restart,
+                ),
             ],
           ),
         ),
@@ -159,9 +185,9 @@ class _GameScreenState extends State<GameScreen> {
           _buildHeader(theme),
           const SizedBox(height: 18),
           ScoreBoard(score: _state.score, bestScore: _state.bestScore),
-          const SizedBox(height: 18),
-          _buildHint(theme),
           const SizedBox(height: 14),
+          _buildStatusRow(theme),
+          const SizedBox(height: 10),
           GameBoard(state: _state, size: boardSize),
         ],
       ),
@@ -259,6 +285,32 @@ class _GameScreenState extends State<GameScreen> {
     );
   }
 
+  /// 콤보 중이면 콤보, 아니면 안내 문구 + 되돌리기 버튼
+  Widget _buildStatusRow(AppTheme theme) {
+    return SizedBox(
+      height: 34,
+      child: Row(
+        children: [
+          Expanded(
+            child: FittedBox(
+              fit: BoxFit.scaleDown,
+              alignment: Alignment.centerLeft,
+              child: _state.combo >= 2
+                  ? ComboLabel(
+                      combo: _state.combo, multiplier: _state.multiplier)
+                  : _buildHint(theme),
+            ),
+          ),
+          const SizedBox(width: 10),
+          UndoButton(
+            undosLeft: _session.undosLeft,
+            onTap: _session.canUndo ? _undo : null,
+          ),
+        ],
+      ),
+    );
+  }
+
   Widget _buildHint(AppTheme theme) {
     return Text(
       theme.hintText,
@@ -279,7 +331,6 @@ class _GameScreenState extends State<GameScreen> {
       builder: (_) => _ThemeSelector(
         onThemeSelected: (theme) {
           ThemeScope.notifierOf(context).setTheme(theme);
-          _audio.setProfile(theme.soundProfile);
           Navigator.pop(context);
         },
       ),

@@ -53,6 +53,11 @@ class GameState {
   final int score;
   final int bestScore;
   final GameStatus status;
+
+  /// 이번 판에서 이미 2048을 달성했는지 (승리 창은 판당 한 번만)
+  final bool hasWon;
+  /// 연속으로 합치기에 성공한 이동 횟수 (합치지 못하면 0)
+  final int combo;
   final List<TileData> tiles;
   final List<TileData> mergedTiles;
 
@@ -61,9 +66,78 @@ class GameState {
     required this.score,
     required this.bestScore,
     required this.status,
+    this.hasWon = false,
+    this.combo = 0,
     required this.tiles,
     required this.mergedTiles,
   });
+
+  static const int maxMultiplier = 5;
+
+  /// 콤보 점수 배율: 1~2연속 ×1, 3~4연속 ×2, 5~6연속 ×3 … 9연속부터 ×5
+  static int multiplierFor(int combo) =>
+      ((combo + 1) ~/ 2).clamp(1, maxMultiplier);
+  int get multiplier => multiplierFor(combo);
+
+  GameState copyWith({
+    List<List<int>>? board,
+    int? bestScore,
+    GameStatus? status,
+    bool? hasWon,
+    List<TileData>? tiles,
+    List<TileData>? mergedTiles,
+  }) {
+    return GameState(
+      board: board ?? this.board,
+      score: score,
+      bestScore: bestScore ?? this.bestScore,
+      status: status ?? this.status,
+      hasWon: hasWon ?? this.hasWon,
+      combo: combo,
+      tiles: tiles ?? this.tiles,
+      mergedTiles: mergedTiles ?? this.mergedTiles,
+    );
+  }
+
+  /// 등장·합치기 효과를 다시 재생하지 않는 상태 (되돌리기용)
+  GameState settled() => copyWith(
+        tiles: [for (final t in tiles) t.copyWith(isNew: false, isMerged: false)],
+        mergedTiles: const [],
+      );
+
+  Map<String, dynamic> toJson() => {
+        'board': board,
+        'score': score,
+        'status': status.name,
+        'hasWon': hasWon,
+        'combo': combo,
+      };
+
+  /// 저장된 판을 복원. 형식이 잘못되면 예외를 던진다.
+  factory GameState.fromJson(Map<String, dynamic> json, int bestScore) {
+    final board = [
+      for (final row in json['board'] as List) List<int>.from(row as List),
+    ];
+    if (board.length != 4 || board.any((row) => row.length != 4)) {
+      throw const FormatException('board must be 4x4');
+    }
+    final score = json['score'] as int;
+    return GameState(
+      board: board,
+      score: score,
+      bestScore: max(bestScore, score),
+      status: GameStatus.values.byName(json['status'] as String),
+      hasWon: json['hasWon'] as bool,
+      combo: json['combo'] as int,
+      tiles: [
+        for (int r = 0; r < 4; r++)
+          for (int c = 0; c < 4; c++)
+            if (board[r][c] != 0)
+              TileData(value: board[r][c], row: r, col: c, isNew: false),
+      ],
+      mergedTiles: const [],
+    );
+  }
 
   static GameState initial(int bestScore) {
     final board = List.generate(4, (_) => List.filled(4, 0));
@@ -97,14 +171,7 @@ class GameState {
     final newTile = TileData(value: value, row: r, col: c, isNew: true);
     final newTiles = [...tiles, newTile];
 
-    return GameState(
-      board: newBoard,
-      score: score,
-      bestScore: bestScore,
-      status: status,
-      tiles: newTiles,
-      mergedTiles: mergedTiles,
-    );
+    return copyWith(board: newBoard, tiles: newTiles);
   }
 
   List<List<int>> _copyBoard() {
@@ -207,7 +274,8 @@ class GameState {
     }
     if (!changed) return this;
 
-    final newScore = score + addedScore;
+    final newCombo = newMergedTiles.isEmpty ? 0 : combo + 1;
+    final newScore = score + addedScore * multiplierFor(newCombo);
     final newBest = max(bestScore, newScore);
 
     // ID를 보존하며 타일 리스트 재구성
@@ -233,49 +301,31 @@ class GameState {
       }
     }
 
-    var next = GameState(
+    final next = GameState(
       board: newBoard,
       score: newScore,
       bestScore: newBest,
       status: GameStatus.playing,
+      hasWon: hasWon,
+      combo: newCombo,
       tiles: newTiles,
       mergedTiles: newMergedTiles,
     );
 
-    // 2048 달성 체크
-    bool won = false;
-    for (int r = 0; r < 4; r++) {
-      for (int c = 0; c < 4; c++) {
-        if (newBoard[r][c] >= 2048) won = true;
-      }
-    }
+    // 2048 첫 달성 체크 (계속하기 이후에는 다시 승리 처리하지 않음)
+    final won = !hasWon && newBoard.any((row) => row.any((v) => v >= 2048));
 
     if (won) {
-      return GameState(
-        board: next.board,
-        score: next.score,
-        bestScore: next.bestScore,
-        status: GameStatus.won,
-        tiles: next.tiles,
-        mergedTiles: next.mergedTiles,
-      );
+      return next.copyWith(status: GameStatus.won, hasWon: true);
     }
 
-    next = next._spawnTile();
+    return next._spawnAndCheckOver();
+  }
 
-    // 게임오버 체크
-    if (!next._canMove()) {
-      return GameState(
-        board: next.board,
-        score: next.score,
-        bestScore: next.bestScore,
-        status: GameStatus.over,
-        tiles: next.tiles,
-        mergedTiles: next.mergedTiles,
-      );
-    }
-
-    return next;
+  /// 새 타일을 놓고, 더 움직일 수 없으면 게임오버로 전환
+  GameState _spawnAndCheckOver() {
+    final next = _spawnTile();
+    return next._canMove() ? next : next.copyWith(status: GameStatus.over);
   }
 
   _MergeResult _mergeLine(List<int> line) {
@@ -328,19 +378,11 @@ class GameState {
     return false;
   }
 
-  GameState restart(int savedBest) {
-    return GameState.initial(max(bestScore, savedBest));
-  }
-
+  /// 승리 후 계속하기 — 승리한 수에서 생략된 새 타일을 여기서 놓는다
   GameState continueGame() {
-    return GameState(
-      board: board,
-      score: score,
-      bestScore: bestScore,
-      status: GameStatus.playing,
-      tiles: tiles,
-      mergedTiles: mergedTiles,
-    );
+    if (status != GameStatus.won) return this;
+    return copyWith(status: GameStatus.playing, mergedTiles: const [])
+        ._spawnAndCheckOver();
   }
 }
 

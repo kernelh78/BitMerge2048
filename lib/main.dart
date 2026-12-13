@@ -1,5 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'game/game_session.dart';
+import 'game/game_storage.dart';
 import 'theme/app_theme.dart';
 import 'theme/theme_notifier.dart';
 import 'ui/game_screen.dart';
@@ -15,12 +17,15 @@ void main() async {
   final savedTheme = await ThemeNotifier.loadSaved();
   final notifier = ThemeNotifier(savedTheme);
 
-  runApp(BitMergeApp(notifier: notifier));
+  final session = await GameStorage.load();
+
+  runApp(BitMergeApp(notifier: notifier, session: session));
 }
 
 class BitMergeApp extends StatelessWidget {
   final ThemeNotifier notifier;
-  const BitMergeApp({super.key, required this.notifier});
+  final GameSession session;
+  const BitMergeApp({super.key, required this.notifier, required this.session});
 
   @override
   Widget build(BuildContext context) {
@@ -41,7 +46,7 @@ class BitMergeApp extends StatelessWidget {
             title: 'BitMerge: 2048',
             theme: theme.flutterTheme,
             debugShowCheckedModeBanner: false,
-            home: const GameScreen(),
+            home: GameScreen(session: session),
           );
         },
       ),
